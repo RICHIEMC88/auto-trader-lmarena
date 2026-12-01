@@ -97,8 +97,11 @@ EXTRA_SOURCES = {
 }
 EXTRA_LABELS = tuple(EXTRA_SOURCES.keys())
 # Stake, TP nativo y estado de cada fuente nueva (por defecto: $20, TP2, operando)
-STAKE_GOLDENBOY = float(e("STAKE_GOLDENBOY", "20") or 20)
-STAKE_SMC = float(e("STAKE_SMC", "20") or 20)
+# PARCHE 22 (01/12): stake distinto por canal para poder separarlos en el
+# extracto de Deriv. Antes Damaris, Golden Boy y SMC entraban todos a $20.
+#   $15 XCLUB | $18 SMC | $20 DAMARIS | $22 GOLDEN BOY | $25 UK | $30 SNIPER
+STAKE_GOLDENBOY = float(e("STAKE_GOLDENBOY", "22") or 22)
+STAKE_SMC = float(e("STAKE_SMC", "18") or 18)
 
 # PARCHE 19b (01/12): canales que SOLO operan oro. SMC tambien manda divisas
 # (EURUSD, GBPUSD...), pero aqui solo se toman las señales de XAUUSD.
