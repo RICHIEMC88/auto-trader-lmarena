@@ -92,6 +92,18 @@ EXTRA_SOURCES = {
 EXTRA_LABELS = tuple(EXTRA_SOURCES.keys())
 BE_SOURCES = ("UK", "XCLUB", "SNIPER")   # fuentes con BE trailing
 
+# ============================ PARCHE 17 (01/12) ============================
+# CANALES APAGADOS. UK y SNIPER quedan mudos: el bot NO abre operaciones con sus
+# señales (no se pueden). Siguen escuchando y el mensaje se publica en el espejo
+# diciendo que se ignoro, para que no parezca que el bot esta caido.
+#   CANALES_APAGADOS = "UK,SNIPER"   -> apagados (default)
+#   CANALES_APAGADOS = ""            -> todos activos otra vez
+CANALES_APAGADOS = tuple(x.strip().upper() for x in
+                         (e("CANALES_APAGADOS", "UK,SNIPER") or "").split(",") if x.strip())
+
+def canal_apagado(label):
+    return bool(label) and label.upper() in CANALES_APAGADOS
+
 # ============================ PARCHE 13 (04/11) ============================
 # OPCIONES BINARIAS EN PARALELO - EXPERIMENTO, NO REEMPLAZA NADA.
 # Si BINARIA_ESPEJO=1, ademas del multiplicador de siempre se abre una binaria
@@ -557,6 +569,7 @@ async def main():
     print(f"   API_ID: {TG_API_ID}")
     print(f"   LISTEN_CHATS: {listen_map} (tu espejo {DEST_CHAT})")
     print(f"   STAKE_DAMARIS=${STAKE_DAMARIS} STAKE_UK=${STAKE_UK} STAKE_XCLUB=${STAKE_XCLUB} STAKE_SNIPER=${STAKE_SNIPER} DRY_RUN={DRY_RUN}")
+    print(f"   CANALES_APAGADOS={','.join(CANALES_APAGADOS) if CANALES_APAGADOS else 'ninguno (todos operan)'}")
 
     # FIX: limpia saltos de linea y espacios que Railway mete al copiar
     clean_session = TG_SESSION.strip().replace("\n","").replace("\r","").replace(" ","")
@@ -702,6 +715,23 @@ async def main():
                 src_label = _mt.group(1).upper()
                 text = text[_mt.end():]
                 print(f"🧪 [PRUEBA] mensaje del grupo de pruebas tratado como [{src_label}]")
+
+        # PARCHE 17: canal apagado -> no opera, pero avisa en el espejo
+        if canal_apagado(src_label):
+            _es_senal = False
+            try:
+                _tmp = parse_signal(text, src_label)
+                _es_senal = bool(_tmp and _tmp.get("action") == "OPEN")
+            except Exception:
+                pass
+            print(f"🔇 [{src_label}] APAGADO -> no se opera: {text[:80]}...")
+            if _es_senal and dest_entity:
+                try:
+                    await client.send_message(dest_entity,
+                        f"🔇 [{src_label}] señal IGNORADA (canal apagado)\nFuente: {src_label} Trades")
+                except Exception:
+                    pass
+            return
 
         # Stake segun origen
         stake_use = (STAKE_DAMARIS if src_label == "DAMARIS" else STAKE_UK if src_label == "UK"
