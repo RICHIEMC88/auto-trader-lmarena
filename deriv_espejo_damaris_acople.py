@@ -107,6 +107,18 @@ STAKE_SMC = float(e("STAKE_SMC", "20") or 20)
 SOLO_ORO_POR_CANAL = tuple(x.strip().upper() for x in
                            (e("SOLO_ORO_POR_CANAL", "SMC") or "").split(",") if x.strip())
 
+# PARCHE 21 (01/12): si un chat no se puede resolver por ID, se busca por NOMBRE
+# en toda la lista de dialogos (incluye archivados). Asi, si el ID cambia o el
+# canal esta en Archivados, entra igual y el log muestra el ID real.
+CHAT_NAME_HINTS = {
+    "SMC":       ("SMC TRADING", "SMC ICT"),
+    "GOLDENBOY": ("GOLDEN BOY",),
+    "XCLUB":     ("XAUUSD TRADING CLUB",),
+    "SNIPER":    ("SNIPER ZONE",),
+    "UK":        ("UK PROFESSIONAL",),
+    "DAMARIS":   ("DAMARIS",),
+}
+
 def solo_oro(label):
     return bool(label) and label.upper() in SOLO_ORO_POR_CANAL
 BE_SOURCES = ("UK", "XCLUB", "SNIPER")   # fuentes con BE trailing
@@ -708,11 +720,27 @@ async def main():
     # un canal que todavia no esta en su cache de dialogos (le paso a SMC).
     # 1) Se llena la cache con get_dialogs() una vez.
     # 2) Si aun asi falla, se resuelve como PeerChannel (sin buscar por nombre).
+    _dialogos_por_titulo = {}
     try:
-        _dlg = await client.get_dialogs(limit=300)
-        print(f"📒 Cache de dialogos cargada: {len(_dlg)} chats")
+        _dlg = await client.get_dialogs(limit=None)
+        for _d in _dlg:
+            _t = (getattr(_d, "title", "") or "").upper()
+            if _t:
+                _dialogos_por_titulo[_t] = _d.entity
+        print(f"📒 Cache de dialogos cargada: {len(_dlg)} chats (incluye archivados)")
     except Exception as _ex:
         print(f"⚠️ No pude cargar dialogos: {_ex}")
+
+    def _buscar_por_nombre(src):
+        """PARCHE 21: busca el chat por el titulo del canal."""
+        pistas = CHAT_NAME_HINTS.get((src or "").upper(), ())
+        if not pistas:
+            return None
+        for _titulo, _ent in _dialogos_por_titulo.items():
+            for _p in pistas:
+                if _p.upper() in _titulo:
+                    return _ent
+        return None
 
     async def _resolver_entidad(cid):
         """Resuelve un chat por ID, con reintentos y fallback a PeerChannel."""
@@ -746,7 +774,16 @@ async def main():
             entities_map[ent.id] = src
             print(f"✅ Escuchando [{src}]: {ent.title if hasattr(ent,'title') else ent} ID {ent.id}")
         except Exception as ex:
-            print(f"⚠️ No pude resolver {cid} [{src}]: {type(ex).__name__}: {ex}")
+            # PARCHE 21: ultimo recurso -> buscar por nombre en los dialogos
+            ent = _buscar_por_nombre(src)
+            if ent is not None:
+                entities.append(ent)
+                entities_map[ent.id] = src
+                print(f"✅ Escuchando [{src}] (resuelto POR NOMBRE, no por ID): "
+                      f"{getattr(ent,'title',ent)} ID {ent.id}  <-- actualiza el ID en la config si quieres")
+            else:
+                print(f"❌ No pude resolver {cid} [{src}]: {type(ex).__name__}: {str(ex)[:160]}")
+                print(f"   Tampoco hay ningun chat cuyo nombre contenga: {CHAT_NAME_HINTS.get((src or '').upper(), ())}")
     if not entities:
         # fallback intento con listen_id original
         try:
