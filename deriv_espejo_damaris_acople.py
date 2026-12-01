@@ -88,8 +88,13 @@ STAKE_SNIPER = float(e("STAKE_SNIPER", "30") or 30)
 EXTRA_SOURCES = {
     "XCLUB": (e("XCLUB_CHAT_ID", "-1001198197283") or "").strip(),
     "SNIPER": (e("SNIPER_CHAT_ID", "-1001466455099") or "").strip(),
+    # PARCHE 18 (01/12): GOLDEN BOY. Formato: "SELL XAUUSD 3629 / SL 3640 /
+    # TP 3600 / TP 3585" (SL explicito, 2 TPs a 29 y 44 puntos).
+    "GOLDENBOY": (e("GOLDENBOY_CHAT_ID", "-1003569480949") or "").strip(),
 }
 EXTRA_LABELS = tuple(EXTRA_SOURCES.keys())
+# Stake, TP nativo y estado de cada fuente nueva (por defecto: $20, TP2, operando)
+STAKE_GOLDENBOY = float(e("STAKE_GOLDENBOY", "20") or 20)
 BE_SOURCES = ("UK", "XCLUB", "SNIPER")   # fuentes con BE trailing
 
 # ============================ PARCHE 17 (01/12) ============================
@@ -129,7 +134,7 @@ TP_MIN_DIST_PTS = float(e("TP_MIN_DIST_PTS", "8") or 8)
 # TP nativo POR CANAL. Desde el 09/11 los canales con TP mas cerca que el SL
 # (Sniper, Damaris, Xclub) usan el TP4; UK donde el TP3 ya esta 3:1 se queda igual.
 # Formato: "SNIPER:4,DAMARIS:4,XCLUB:4,UK:3"   (vacio = todos usan TP_NATIVO_N)
-_POR_CANAL_RAW = (e("TP_NATIVO_POR_CANAL", "SNIPER:4,DAMARIS:4,XCLUB:4,UK:3") or "")
+_POR_CANAL_RAW = (e("TP_NATIVO_POR_CANAL", "SNIPER:4,DAMARIS:4,XCLUB:4,UK:3,GOLDENBOY:2") or "")
 TP_NATIVO_POR_CANAL = {}
 for _par in _POR_CANAL_RAW.replace(";", ",").split(","):
     if ":" in _par:
@@ -568,7 +573,8 @@ async def main():
     print(f"🔐 Conectando Telethon como espejo...")
     print(f"   API_ID: {TG_API_ID}")
     print(f"   LISTEN_CHATS: {listen_map} (tu espejo {DEST_CHAT})")
-    print(f"   STAKE_DAMARIS=${STAKE_DAMARIS} STAKE_UK=${STAKE_UK} STAKE_XCLUB=${STAKE_XCLUB} STAKE_SNIPER=${STAKE_SNIPER} DRY_RUN={DRY_RUN}")
+    print(f"   STAKE_DAMARIS=${STAKE_DAMARIS} STAKE_UK=${STAKE_UK} STAKE_XCLUB=${STAKE_XCLUB} "
+          f"STAKE_SNIPER=${STAKE_SNIPER} STAKE_GOLDENBOY=${STAKE_GOLDENBOY} DRY_RUN={DRY_RUN}")
     print(f"   CANALES_APAGADOS={','.join(CANALES_APAGADOS) if CANALES_APAGADOS else 'ninguno (todos operan)'}")
 
     # FIX: limpia saltos de linea y espacios que Railway mete al copiar
@@ -735,7 +741,8 @@ async def main():
 
         # Stake segun origen
         stake_use = (STAKE_DAMARIS if src_label == "DAMARIS" else STAKE_UK if src_label == "UK"
-                     else STAKE_XCLUB if src_label == "XCLUB" else STAKE_SNIPER if src_label == "SNIPER" else STAKE_USD)
+                     else STAKE_XCLUB if src_label == "XCLUB" else STAKE_SNIPER if src_label == "SNIPER"
+                     else STAKE_GOLDENBOY if src_label == "GOLDENBOY" else STAKE_USD)
 
         print(f"\n📩 Nuevo mensaje en [{src_label}] {chat_id}: {text[:200]}... | stake ${stake_use}")
 
