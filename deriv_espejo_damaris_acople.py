@@ -91,10 +91,24 @@ EXTRA_SOURCES = {
     # PARCHE 18 (01/12): GOLDEN BOY. Formato: "SELL XAUUSD 3629 / SL 3640 /
     # TP 3600 / TP 3585" (SL explicito, 2 TPs a 29 y 44 puntos).
     "GOLDENBOY": (e("GOLDENBOY_CHAT_ID", "-1003569480949") or "").strip(),
+    # PARCHE 19 (01/12): SMC TRADING HUB. Divisas (EURUSD, GBPUSD...) con
+    # "BUY NOW @ 1.08900 / SL @ 1.08810 / Tp @ 1.09070 / Tp @ 1.09248".
+    "SMC": (e("SMC_CHAT_ID", "-10011201189408") or "").strip(),
 }
 EXTRA_LABELS = tuple(EXTRA_SOURCES.keys())
 # Stake, TP nativo y estado de cada fuente nueva (por defecto: $20, TP2, operando)
 STAKE_GOLDENBOY = float(e("STAKE_GOLDENBOY", "20") or 20)
+STAKE_SMC = float(e("STAKE_SMC", "20") or 20)
+
+# PARCHE 19b (01/12): canales que SOLO operan oro. SMC tambien manda divisas
+# (EURUSD, GBPUSD...), pero aqui solo se toman las señales de XAUUSD.
+#   SOLO_ORO_POR_CANAL = "SMC"   -> default
+#   SOLO_ORO_POR_CANAL = ""      -> vuelve a tomar todo
+SOLO_ORO_POR_CANAL = tuple(x.strip().upper() for x in
+                           (e("SOLO_ORO_POR_CANAL", "SMC") or "").split(",") if x.strip())
+
+def solo_oro(label):
+    return bool(label) and label.upper() in SOLO_ORO_POR_CANAL
 BE_SOURCES = ("UK", "XCLUB", "SNIPER")   # fuentes con BE trailing
 
 # ============================ PARCHE 17 (01/12) ============================
@@ -365,6 +379,46 @@ def parse_signal(text, label=None):
         # Si solo tiene GOLD BUY 4167/4164 sin TP/SL, no abre aun
         return None
 
+    # ==================== PARCHE 19 (01/12) ====================
+    # Divisas con entrada explicita y varios TPs, formato SMC Trading Hub:
+    #   "EURUSD BUY NOW @ 1.08900 / SL @ 1.08810 / Tp @ 1.09070 / Tp @ 1.09248"
+    # La rama vieja (SIGNAL_REGEX) tomaba el TP como un solo numero y solo
+    # aceptaba 3 numeros; ademas la entrada caia mal. Este bloque lo resuelve
+    # antes de llegar ahi. Si no es divisa o no hay SL, se sigue con lo de antes.
+    _fx_nums = re.findall(r"\d+\.\d{2,6}", text)
+    if _fx_nums and re.search(r"(?<![A-Z])(?:SL|STOP\s*LOSS)\s*[:@\-]?\s*\d+\.\d{2,6}", upper):
+        _fx_sym = None
+        for _k, _v in SYMBOL_ALIAS.items():
+            if _k in ("XAUUSD", "XAU/USD", "GOLD", "XAU"):
+                continue
+            if _k in upper:
+                _fx_sym = (_k, _v); break
+        if _fx_sym:
+            _side = "BUY" if re.search(r"\b(BUY|LONG|COMPRA)\b", upper) else "SELL"
+            _m_entry = re.search(r"(?:BUY|SELL|LONG|SHORT|COMPRA|VENTA)[^\d]{0,15}(\d+\.\d{2,6})", upper)
+            _m_sl = re.search(r"(?<![A-Z])(?:SL|STOP\s*LOSS)\s*[:@\-]?\s*(\d+\.\d{2,6})", upper)
+            # TP_RE exige 4-5 digitos (formato oro); en divisas el precio trae
+            # decimales, asi que aqui se leen completos: "Tp @ 1.09070" -> 1.0907
+            _tps_fx = [float(x) for x in
+                       re.findall(r"(?:(?<![A-Z])TP[\u00b9\u00b2\u00b3\u2070-\u2079]?[\s\-_.]*\d?[\s:@\-.]*"
+                                  r"|TAKE\s*PROFIT\s*[:@\-]?\s*)(\d+\.\d+)", upper)]
+            if _m_entry and _m_sl and _tps_fx:
+                _e = float(_m_entry.group(1)); _slf = float(_m_sl.group(1))
+                _ok = [t for t in _tps_fx if (t > _e if _side == "BUY" else t < _e)]
+                _sl_ok = (_slf < _e) if _side == "BUY" else (_slf > _e)
+                if _ok and _sl_ok:
+                    _tp_fx, _tp_n_fx, _tp_d_fx = elegir_tp(_side, _e, _ok, label)
+                    print(f"🎯 TP nativo [{label or '?'}]: TP{_tp_n_fx} a {_tp_d_fx:.5f} de la entrada (divisa)")
+                    return {
+                        "action": "OPEN", "symbol_raw": _fx_sym[0], "deriv_sym": _fx_sym[1],
+                        "base": _fx_sym[0].replace("/", ""), "side": _side, "entry": _e,
+                        "sl": _slf, "tp": _tp_fx, "tps": _ok, "tp_first": _ok[0],
+                        "text": text[:200],
+                    }
+                print(f"⚠️ Divisa descartada por incoherente: {_side} entry {_e} SL {_slf} TPs {_tps_fx}")
+                return None
+    # ==================== fin PARCHE 19 ====================
+
     # Para otros pares forex (EURUSD etc) - logica original
     if not ("TP" in upper or "TAKE" in upper):
         return None
@@ -574,8 +628,10 @@ async def main():
     print(f"   API_ID: {TG_API_ID}")
     print(f"   LISTEN_CHATS: {listen_map} (tu espejo {DEST_CHAT})")
     print(f"   STAKE_DAMARIS=${STAKE_DAMARIS} STAKE_UK=${STAKE_UK} STAKE_XCLUB=${STAKE_XCLUB} "
-          f"STAKE_SNIPER=${STAKE_SNIPER} STAKE_GOLDENBOY=${STAKE_GOLDENBOY} DRY_RUN={DRY_RUN}")
+          f"STAKE_SNIPER=${STAKE_SNIPER} STAKE_GOLDENBOY=${STAKE_GOLDENBOY} "
+          f"STAKE_SMC=${STAKE_SMC} DRY_RUN={DRY_RUN}")
     print(f"   CANALES_APAGADOS={','.join(CANALES_APAGADOS) if CANALES_APAGADOS else 'ninguno (todos operan)'}")
+    print(f"   SOLO_ORO_POR_CANAL={','.join(SOLO_ORO_POR_CANAL) if SOLO_ORO_POR_CANAL else 'ninguno'}")
 
     # FIX: limpia saltos de linea y espacios que Railway mete al copiar
     clean_session = TG_SESSION.strip().replace("\n","").replace("\r","").replace(" ","")
@@ -742,7 +798,8 @@ async def main():
         # Stake segun origen
         stake_use = (STAKE_DAMARIS if src_label == "DAMARIS" else STAKE_UK if src_label == "UK"
                      else STAKE_XCLUB if src_label == "XCLUB" else STAKE_SNIPER if src_label == "SNIPER"
-                     else STAKE_GOLDENBOY if src_label == "GOLDENBOY" else STAKE_USD)
+                     else STAKE_GOLDENBOY if src_label == "GOLDENBOY"
+                     else STAKE_SMC if src_label == "SMC" else STAKE_USD)
 
         print(f"\n📩 Nuevo mensaje en [{src_label}] {chat_id}: {text[:200]}... | stake ${stake_use}")
 
@@ -755,6 +812,21 @@ async def main():
         # Tambien si es CIERRE (TP Done), NUNCA es anuncio - es importante
         temp_signal = parse_signal(text, src_label)
         is_valid_signal = temp_signal and temp_signal.get("action") == "OPEN"
+
+        # PARCHE 19b: canal configurado SOLO ORO -> se ignoran sus divisas
+        if solo_oro(src_label) and temp_signal and temp_signal.get("action") == "OPEN" \
+                and temp_signal.get("base") != "XAUUSD":
+            _b = temp_signal.get("base") or temp_signal.get("symbol_raw") or "?"
+            print(f"🔕 [{src_label}] señal de {_b} ignorada (canal configurado SOLO ORO)")
+            if dest_entity:
+                try:
+                    await client.send_message(dest_entity,
+                        f"🔕 [{src_label}] señal de {_b} IGNORADA (canal configurado solo oro)\n"
+                        f"Fuente: {src_label} Trades")
+                except Exception:
+                    pass
+            return
+
         is_close_signal = temp_signal and temp_signal.get("action") == "CLOSE"
 
         is_extra = src_label in EXTRA_LABELS
